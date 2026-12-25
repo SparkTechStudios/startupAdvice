@@ -63,13 +63,27 @@ describe("founder corpus partial rebuilds", () => {
     expect(await withIndexStats(rounded, readIndex)).toEqual([{ ...rounded[0], words: 292_088 }, rounded[1]]);
   });
 
+  test("a report left behind by a build that went wrong doesn't take a founder off the roster", async () => {
+    const prior: FounderReport = { slug: "garry-tan", status: "error", posts: 0, words: 0, note: "corpus missing" };
+    const roster: FounderReport = { slug: "garry-tan", status: "pass", posts: 223, words: 119_000 };
+    const readIndex = async () => "223 posts, 118734 words. Format";
+
+    const [report] = await withIndexStats(mergeFounderReports({ roster: [roster], prior: [prior], fresh: [] }), readIndex);
+    expect(report).toMatchObject({ posts: 223, words: 118_734 });
+  });
+
   test("keeps the committed index when posts, words or an essay the skills need are missing", () => {
     const collison = { posts: 12, words: 16_353 };
     // His five longest posts alone hold 80% of the words.
     expect(replaceProblem("patrick-collison", collison, { posts: 5, words: 13_190, urls: [] })).toContain("5 of 12 posts");
     expect(replaceProblem("patrick-collison", collison, { posts: 12, words: 4_000, urls: [] })).toContain("4000 of 16353 words");
-    expect(replaceProblem("patrick-collison", collison, { posts: 11, words: 15_000, urls: [] })).toBeNull();
+    expect(replaceProblem("patrick-collison", collison, { posts: 12, words: 15_000, urls: [] })).toBeNull();
     expect(replaceProblem("patrick-collison", null, { posts: 1, words: 500, urls: [] })).toBeNull();
+
+    // The connection drops after 750 of 926 posts. A few that are gone from the site are fine.
+    const feld = { posts: 926, words: 300_000 };
+    expect(replaceProblem("brad-feld", feld, { posts: 750, words: 290_000, urls: [] })).toContain("750 of 926 posts");
+    expect(replaceProblem("brad-feld", feld, { posts: 920, words: 298_000, urls: [] })).toBeNull();
 
     const graham = { posts: 229, words: 500_000 };
     const [doThingsThatDontScale, ...others] = REQUIRED_URLS["paul-graham"];

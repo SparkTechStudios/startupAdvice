@@ -10,11 +10,12 @@
  * research copies. Citations in skill answers always link back to the
  * canonical URL.
  *
- * Usage: bun run scripts/build-garry-corpus.ts [--max-pages N]
+ * Usage: bun run scripts/build-garry-corpus.ts [--max-pages N] [--force]
  */
 
-import { mkdir, writeFile, rm } from "node:fs/promises";
+import { mkdir, readFile, writeFile, rm } from "node:fs/promises";
 import { join } from "node:path";
+import { corpusIndexStats, replaceProblem } from "../lib/founder-corpus-build";
 import { htmlToParagraphs, politeFetch, checkRobotsTxt } from "../lib/scrape/base";
 
 const FEED = "https://blog.garrytan.com/posts.atom";
@@ -69,17 +70,12 @@ function slugFromUrl(url: string): string {
   return (path || "post").slice(0, 80);
 }
 
-async function main() {
-  const maxPagesArg = process.argv.indexOf("--max-pages");
-  const maxPages = maxPagesArg > -1 ? Number(process.argv[maxPagesArg + 1]) : 40;
-
-  if (!(await checkRobotsTxt(FEED))) {
-    console.error("robots.txt disallows fetching the feed; aborting.");
-    process.exit(1);
-  }
-
-  await rm(OUT_DIR, { recursive: true, force: true });
-  await mkdir(OUT_DIR, { recursive: true });
+/**
+ * Downloads everything before it replaces anything, so a feed that fails halfway leaves the index and the
+ * copies as they were. The index is committed, and the commands depend on it.
+ */
+export async function buildGarry(dir: string, { maxPages = 40, force = false } = {}): Promise<void> {
+  if (!(await checkRobotsTxt(FEED))) throw new Error("robots.txt says no, or the feed can't be reached.");
 
   const all: FeedPost[] = [];
   for (let page = 1; page <= maxPages; page++) {
@@ -91,8 +87,9 @@ async function main() {
   }
 
   const seen = new Set<string>();
+  const files = new Map<string, string>();
+  const urls: string[] = [];
   const indexLines: string[] = [];
-  let written = 0;
   let skipped = 0;
   let totalWords = 0;
 
@@ -130,27 +127,42 @@ async function main() {
       "",
       ...post.paragraphs.flatMap((p) => [p, ""]),
     ].join("\n");
-    await writeFile(join(OUT_DIR, file), body);
+    files.set(file, body);
+    urls.push(post.url);
     indexLines.push(`- ${post.published} — [${post.title}](${post.url}) — \`${file}\` — ${words}w`);
-    written++;
     totalWords += words;
   }
 
+  if (!files.size) throw new Error("The feed has no posts in it. Nothing was changed.");
+  const index = await readFile(join(dir, "INDEX.md"), "utf8").catch(() => "");
+  const problem = force ? null : replaceProblem("garry-tan", corpusIndexStats(index), { posts: files.size, words: totalWords, urls });
+  if (problem) throw new Error(`${problem}. Nothing was changed (--force replaces it).`);
+
+  await rm(dir, { recursive: true, force: true });
+  await mkdir(dir, { recursive: true });
+  for (const [file, body] of files) await writeFile(join(dir, file), body);
   indexLines.sort().reverse();
   await writeFile(
-    join(OUT_DIR, "INDEX.md"),
+    join(dir, "INDEX.md"),
     [
       "# Garry Tan corpus index",
       "",
       `Source: ${FEED} — fetched ${new Date().toISOString().slice(0, 10)}`,
-      `${written} posts, ${totalWords} words. Format: date — [title](canonical url) — \`file\` — words.`,
+      `${files.size} posts, ${totalWords} words. Format: date — [title](canonical url) — \`file\` — words.`,
       "",
       ...indexLines,
       "",
     ].join("\n"),
   );
 
-  console.log(`\nWrote ${written} substantive posts (${totalWords} words) to ${OUT_DIR} (${skipped} short/empty posts skipped).`);
+  console.log(`\nWrote ${files.size} substantive posts (${totalWords} words) to ${dir} (${skipped} short/empty posts skipped).`);
 }
 
-main();
+if (import.meta.main) {
+  const args = process.argv.slice(2);
+  const maxPagesArg = args.indexOf("--max-pages");
+  buildGarry(OUT_DIR, { maxPages: maxPagesArg > -1 ? Number(args[maxPagesArg + 1]) : undefined, force: args.includes("--force") }).catch((e) => {
+    console.error((e as Error).message);
+    process.exit(1);
+  });
+}

@@ -484,7 +484,8 @@ export async function buildFounder(slug: string, maxPosts: number, force: boolea
   if (problem) return failed(slug, `${problem}; kept the index (--force replaces it)`);
   const { posts: written, words } = await writeCorpus(slug, best);
   const status = written >= MIN_POSTS && words >= MIN_WORDS ? "pass" : "thin";
-  return { slug, status, posts: written, words, note: bestNote };
+  const fewer = (indexed?.posts ?? 0) - written;
+  return { slug, status, posts: written, words, note: fewer > 0 ? `${bestNote}; ${fewer} fewer posts than before` : bestNote };
 }
 
 async function writeRosterAndReport(reports: FounderReport[]) {
@@ -570,12 +571,12 @@ async function main() {
   let roster: FounderReport[] = [];
   if (onlySlugs.length) {
     try {
-      roster = await withIndexStats(reportsFromRoster(parseRoster(await readFile(join(OUT_ROOT, "ROSTER.md"), "utf8"))), readIndex);
+      roster = reportsFromRoster(parseRoster(await readFile(join(OUT_ROOT, "ROSTER.md"), "utf8")));
     } catch {
       // No committed roster baseline.
     }
   }
-  const merged = mergeFounderReports({ roster, prior, fresh: reports });
+  const merged = await withIndexStats(mergeFounderReports({ roster, prior, fresh: reports }), readIndex);
   const passing = await writeRosterAndReport(merged);
   console.log(`\nDone. ${passing} founders passing. Roster: ${join(OUT_ROOT, "ROSTER.md")}`);
 }

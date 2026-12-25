@@ -47,6 +47,13 @@ export const REQUIRED_URLS: Record<string, string[]> = {
 };
 
 /**
+ * What a rebuild may have less of. Posts rarely disappear from a site, so more than a few missing ones means
+ * the download stopped early. Words vary more, because people edit what they wrote.
+ */
+const FEWER_POSTS = 0.05;
+const FEWER_WORDS = 0.2;
+
+/**
  * Why the posts that were found may not replace the committed index, or null when they may.
  * A site that is half down answers with fewer posts, or without an essay the skills count on.
  */
@@ -57,7 +64,7 @@ export function replaceProblem(
 ): string | null {
   const missing = (REQUIRED_URLS[slug] ?? []).filter((url) => !found.urls.includes(url));
   if (missing.length) return `did not find ${missing.join(", ")}`;
-  if (indexed && (found.posts < indexed.posts * 0.8 || found.words < indexed.words * 0.8)) {
+  if (indexed && (found.posts < indexed.posts * (1 - FEWER_POSTS) || found.words < indexed.words * (1 - FEWER_WORDS))) {
     return `found ${found.posts} of ${indexed.posts} posts, ${found.words} of ${indexed.words} words`;
   }
   return null;
@@ -73,7 +80,10 @@ export function reportsFromRoster(members: RosterMember[]): FounderReport[] {
   }));
 }
 
-/** The roster rounds words to thousands. The validator compares the report with the exact numbers in each index. */
+/**
+ * What an index says beats what a report remembers: the roster rounds words to thousands, and report.json can
+ * be from a build that went wrong. The validator compares the report with the exact numbers in each index.
+ */
 export async function withIndexStats(
   reports: FounderReport[],
   readIndex: (slug: string) => Promise<string | null>,
