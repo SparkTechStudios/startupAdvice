@@ -15,7 +15,7 @@
 
 import { mkdir, readFile, writeFile, rm } from "node:fs/promises";
 import { join } from "node:path";
-import { corpusIndexStats, replaceProblem } from "../lib/founder-corpus-build";
+import { corpusIndexStats, fewerPosts, replaceProblem } from "../lib/founder-corpus-build";
 import { htmlToParagraphs, politeFetch, checkRobotsTxt } from "../lib/scrape/base";
 
 const FEED = "https://blog.garrytan.com/posts.atom";
@@ -134,8 +134,8 @@ export async function buildGarry(dir: string, { maxPages = 40, force = false } =
   }
 
   if (!files.size) throw new Error("The feed has no posts in it. Nothing was changed.");
-  const index = await readFile(join(dir, "INDEX.md"), "utf8").catch(() => "");
-  const problem = force ? null : replaceProblem("garry-tan", corpusIndexStats(index), { posts: files.size, words: totalWords, urls });
+  const indexed = corpusIndexStats(await readFile(join(dir, "INDEX.md"), "utf8").catch(() => ""));
+  const problem = force ? null : replaceProblem("garry-tan", indexed, { posts: files.size, words: totalWords, urls });
   if (problem) throw new Error(`${problem}. Nothing was changed (--force replaces it).`);
 
   await rm(dir, { recursive: true, force: true });
@@ -155,7 +155,8 @@ export async function buildGarry(dir: string, { maxPages = 40, force = false } =
     ].join("\n"),
   );
 
-  console.log(`\nWrote ${files.size} substantive posts (${totalWords} words) to ${dir} (${skipped} short/empty posts skipped).`);
+  const fewer = fewerPosts(indexed, files.size);
+  console.log(`\nWrote ${files.size} substantive posts (${totalWords} words${fewer ? `, ${fewer}` : ""}) to ${dir} (${skipped} short/empty posts skipped).`);
 }
 
 if (import.meta.main) {

@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, test, vi, type MockInstance } from "vitest";
 import { buildFounder, migrateGarry } from "./build-founders-corpus";
 import { buildGarry } from "./build-garry-corpus";
 
@@ -90,6 +90,7 @@ describe("Garry Tan's own builder", () => {
     });
   }
   let dir: string;
+  let said: MockInstance<typeof console.log>;
   const index = () => readFile(join(dir, "INDEX.md"), "utf8");
   const before = "# Garry Tan corpus index\n\n40 posts, 8000 words. Format: date\n";
 
@@ -99,7 +100,7 @@ describe("Garry Tan's own builder", () => {
     await writeFile(join(dir, "2019-01-01-old.md"), "A post.");
     // The waits between requests are for real websites.
     vi.stubGlobal("setTimeout", (run: () => void) => queueMicrotask(run));
-    vi.spyOn(console, "log").mockImplementation(() => {});
+    said = vi.spyOn(console, "log").mockImplementation(() => {});
   });
   afterEach(async () => {
     vi.unstubAllGlobals();
@@ -126,6 +127,12 @@ describe("Garry Tan's own builder", () => {
     expect(await index()).toContain("https://blog.garrytan.com/post-40");
     expect(await readdir(dir)).toHaveLength(41);
     expect(await readdir(dir)).not.toContain("2019-01-01-old.md");
+
+    expect(said.mock.lastCall?.[0]).not.toContain("fewer");
+
+    blog(39);
+    await buildGarry(dir);
+    expect(said.mock.lastCall?.[0]).toContain("Wrote 39 substantive posts (7800 words, 1 fewer post than before)");
 
     blog(12);
     await buildGarry(dir, { force: true });

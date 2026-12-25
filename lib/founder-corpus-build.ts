@@ -41,6 +41,11 @@ export function corpusIndexStats(source: string): { posts: number; words: number
   return match ? { posts: Number(match[1]), words: Number(match[2]) } : null;
 }
 
+/** What a founder needs to be on the roster. */
+const MIN_POSTS = 8;
+const MIN_WORDS = 7500;
+export const passes = (stats: { posts: number; words: number }) => stats.posts >= MIN_POSTS && stats.words >= MIN_WORDS;
+
 /** Essays the skills count on. `founders:validate` fails without them. */
 export const REQUIRED_URLS: Record<string, string[]> = {
   "paul-graham": ["ds", "ramenprofitable", "startupideas", "growth", "wealth"].map((name) => `https://paulgraham.com/${name}.html`),
@@ -55,7 +60,8 @@ const FEWER_WORDS = 0.2;
 
 /**
  * Why the posts that were found may not replace the committed index, or null when they may.
- * A site that is half down answers with fewer posts, or without an essay the skills count on.
+ * A site that is half down answers with fewer posts, or without an essay the skills count on. Nobody loses their
+ * place on the roster to one either: for someone who just makes it, one page that comes back short is enough.
  */
 export function replaceProblem(
   slug: string,
@@ -67,7 +73,16 @@ export function replaceProblem(
   if (indexed && (found.posts < indexed.posts * (1 - FEWER_POSTS) || found.words < indexed.words * (1 - FEWER_WORDS))) {
     return `found ${found.posts} of ${indexed.posts} posts, ${found.words} of ${indexed.words} words`;
   }
+  if (indexed && passes(indexed) && !passes(found)) {
+    return `found ${found.posts} posts and ${found.words} words, and the roster needs ${MIN_POSTS} and ${MIN_WORDS}`;
+  }
   return null;
+}
+
+/** Said after a build that found less, but not so little that it was refused. */
+export function fewerPosts(indexed: { posts: number } | null, posts: number): string | null {
+  const fewer = (indexed?.posts ?? 0) - posts;
+  return fewer > 0 ? `${fewer} fewer ${fewer === 1 ? "post" : "posts"} than before` : null;
 }
 
 export function reportsFromRoster(members: RosterMember[]): FounderReport[] {

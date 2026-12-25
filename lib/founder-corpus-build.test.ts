@@ -85,6 +85,13 @@ describe("founder corpus partial rebuilds", () => {
     expect(replaceProblem("brad-feld", feld, { posts: 750, words: 290_000, urls: [] })).toContain("750 of 926 posts");
     expect(replaceProblem("brad-feld", feld, { posts: 920, words: 298_000, urls: [] })).toBeNull();
 
+    // He just makes the roster. One page that comes back short is within both limits, and would take him off it.
+    const lutke = { posts: 9, words: 7_908 };
+    expect(replaceProblem("tobi-lutke", lutke, { posts: 9, words: 7_408, urls: [] })).toContain("the roster needs 8 and 7500");
+    expect(replaceProblem("tobi-lutke", lutke, { posts: 9, words: 7_508, urls: [] })).toBeNull();
+    // Someone who was never on it can be saved with little.
+    expect(replaceProblem("tobi-lutke", { posts: 7, words: 7_000 }, { posts: 7, words: 6_900, urls: [] })).toBeNull();
+
     const graham = { posts: 229, words: 500_000 };
     const [doThingsThatDontScale, ...others] = REQUIRED_URLS["paul-graham"];
     expect(replaceProblem("paul-graham", graham, { ...graham, urls: others })).toContain(doThingsThatDontScale);

@@ -7,8 +7,8 @@
  * otherwise), fetches up to --max-posts posts (default 1000), and writes one markdown file
  * per substantive post to .claude/founders-corpus/<slug>/, plus INDEX.md.
  *
- * A founder "passes" when the corpus has >= MIN_POSTS substantive posts and
- * >= MIN_WORDS total words. Passing founders are listed in ROSTER.md; every
+ * A founder "passes" with enough substantive posts and words (`passes` in
+ * lib/founder-corpus-build.ts). Passing founders are listed in ROSTER.md; every
  * attempt is recorded in report.json so failures can be retried.
  *
  * URL-only indexes and the roster are versioned so a clean clone works with
@@ -31,7 +31,9 @@ import { parseRoster } from "../lib/roster";
 import {
   collectOnlySlugs,
   corpusIndexStats,
+  fewerPosts,
   mergeFounderReports,
+  passes,
   replaceProblem,
   reportsFromRoster,
   withIndexStats,
@@ -45,8 +47,6 @@ const GARRY_LEGACY = join(ROOT, ".claude", "skills", "garry", "corpus");
 const MIN_POST_WORDS = 120;
 /** Above this, a "post" is almost certainly an aggregate page or full book — skip it. */
 const MAX_POST_WORDS = 15000;
-const MIN_POSTS = 8;
-const MIN_WORDS = 7500;
 const MAX_CONSECUTIVE_FAILURES = 15;
 /** The largest committed index has 988 posts. A lower limit would cut it when it is rebuilt. */
 const DEFAULT_MAX_POSTS = 1000;
@@ -198,7 +198,7 @@ export async function migrateGarry(): Promise<FounderReport> {
   }
   return {
     slug: "garry-tan",
-    status: posts >= MIN_POSTS && words >= MIN_WORDS ? "pass" : "thin",
+    status: passes({ posts, words }) ? "pass" : "thin",
     posts,
     words,
   };
@@ -287,10 +287,6 @@ function extractContentParagraphs(decodedHtml: string): string[] {
 function substantiveStats(posts: Post[]): { posts: number; words: number; urls: string[] } {
   const files = [...postFiles(posts).values()];
   return { posts: files.length, words: files.reduce((sum, f) => sum + f.words, 0), urls: files.map((f) => f.post.url) };
-}
-
-function passes(stats: { posts: number; words: number }): boolean {
-  return stats.posts >= MIN_POSTS && stats.words >= MIN_WORDS;
 }
 
 /** Walk the WordPress REST API — the cleanest source when a site is WP. */
@@ -483,9 +479,8 @@ export async function buildFounder(slug: string, maxPosts: number, force: boolea
   const problem = force ? null : replaceProblem(slug, indexed, substantiveStats(best));
   if (problem) return failed(slug, `${problem}; kept the index (--force replaces it)`);
   const { posts: written, words } = await writeCorpus(slug, best);
-  const status = written >= MIN_POSTS && words >= MIN_WORDS ? "pass" : "thin";
-  const fewer = (indexed?.posts ?? 0) - written;
-  return { slug, status, posts: written, words, note: fewer > 0 ? `${bestNote}; ${fewer} fewer posts than before` : bestNote };
+  const status = passes({ posts: written, words }) ? "pass" : "thin";
+  return { slug, status, posts: written, words, note: [bestNote, fewerPosts(indexed, written)].filter(Boolean).join("; ") };
 }
 
 async function writeRosterAndReport(reports: FounderReport[]) {
@@ -496,7 +491,7 @@ async function writeRosterAndReport(reports: FounderReport[]) {
   await writeFile(join(OUT_ROOT, "report.json"), JSON.stringify(orderedReports, null, 2));
 
   // Judge by stats, not stored status — thresholds may have changed since a report was written.
-  const passing = orderedReports.filter((r) => r.posts >= MIN_POSTS && r.words >= MIN_WORDS);
+  const passing = orderedReports.filter(passes);
   const byCategory = new Map<string, FounderReport[]>();
   for (const r of passing) {
     const cat = CATEGORY[r.slug] ?? DEFAULT_CATEGORY;
