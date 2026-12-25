@@ -7,6 +7,7 @@ import {
   corpusIndexStats,
   mergeFounderReports,
   reportsFromRoster,
+  withIndexStats,
   type FounderReport,
 } from "./founder-corpus-build";
 
@@ -48,6 +49,16 @@ describe("founder corpus partial rebuilds", () => {
     expect(() => collectOnlySlugs(args)).toThrow(
       "--only requires one or more comma-separated founder slugs",
     );
+  });
+
+  test("takes exact numbers from the index, and the roster's only when there is none", async () => {
+    const rounded = [
+      { slug: "naval", status: "pass", posts: 201, words: 292_000 },
+      { slug: "gone", status: "pass", posts: 9, words: 8_000 },
+    ] satisfies FounderReport[];
+    const readIndex = async (slug: string) => (slug === "naval" ? "# Naval\n\n201 posts, 292088 words. Format" : null);
+
+    expect(await withIndexStats(rounded, readIndex)).toEqual([{ ...rounded[0], words: 292_088 }, rounded[1]]);
   });
 
   test("uses committed index metadata when local post files are absent", () => {

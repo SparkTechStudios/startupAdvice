@@ -51,6 +51,16 @@ export function reportsFromRoster(members: RosterMember[]): FounderReport[] {
   }));
 }
 
+/** The roster rounds words to thousands. The validator compares the report with the exact numbers in each index. */
+export async function withIndexStats(
+  reports: FounderReport[],
+  readIndex: (slug: string) => Promise<string | null>,
+): Promise<FounderReport[]> {
+  return Promise.all(
+    reports.map(async (report) => ({ ...report, ...corpusIndexStats((await readIndex(report.slug)) ?? "") })),
+  );
+}
+
 export function mergeFounderReports({
   roster,
   prior,

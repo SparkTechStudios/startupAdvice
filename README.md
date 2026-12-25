@@ -57,7 +57,7 @@ The committed indexes are enough to use the commands immediately. To create priv
 bun run founders:corpus
 ```
 
-This politely fetches public pages, respects `robots.txt`, and writes full text under `.claude/founders-corpus/`. Full-text copies are gitignored and must not be redistributed.
+This politely fetches public pages, respects `robots.txt`, and writes full text under `.claude/founders-corpus/`. All 50 people are about 20,000 pages, so start with the few you want (`--only`, below). Garry Tan has his own command: `bun run garry:corpus`. Full-text copies are gitignored and must not be redistributed.
 
 Build one person only:
 
