@@ -4,11 +4,11 @@
  *
  * For each candidate founder, discovers posts via the existing scraper
  * registry (bespoke scraper when available, generic sitemap/feed discovery
- * otherwise), fetches up to --max-posts posts, and writes one markdown file
+ * otherwise), fetches up to --max-posts posts (default 1000), and writes one markdown file
  * per substantive post to .claude/founders-corpus/<slug>/, plus INDEX.md.
  *
- * A founder "passes" when the corpus has >= MIN_POSTS substantive posts and
- * >= MIN_WORDS total words. Passing founders are listed in ROSTER.md; every
+ * A founder "passes" with enough substantive posts and words (`passes` in
+ * lib/founder-corpus-build.ts). Passing founders are listed in ROSTER.md; every
  * attempt is recorded in report.json so failures can be retried.
  *
  * URL-only indexes and the roster are versioned so a clean clone works with
@@ -16,7 +16,7 @@
  * answers always cite the canonical URLs.
  *
  * Usage:
- *   bun run scripts/build-founders-corpus.ts            # all candidates, skip done
+ *   bun run scripts/build-founders-corpus.ts            # all candidates, skip those with local copies
  *   bun run scripts/build-founders-corpus.ts --only slug1,slug2 --force
  *   bun run scripts/build-founders-corpus.ts --only slug1 --only slug2
  */
@@ -31,8 +31,12 @@ import { parseRoster } from "../lib/roster";
 import {
   collectOnlySlugs,
   corpusIndexStats,
+  fewerPosts,
   mergeFounderReports,
+  passes,
+  replaceProblem,
   reportsFromRoster,
+  withIndexStats,
   type FounderReport,
 } from "../lib/founder-corpus-build";
 
@@ -43,9 +47,9 @@ const GARRY_LEGACY = join(ROOT, ".claude", "skills", "garry", "corpus");
 const MIN_POST_WORDS = 120;
 /** Above this, a "post" is almost certainly an aggregate page or full book — skip it. */
 const MAX_POST_WORDS = 15000;
-const MIN_POSTS = 8;
-const MIN_WORDS = 7500;
 const MAX_CONSECUTIVE_FAILURES = 15;
+/** The largest committed index has 988 posts. A lower limit would cut it when it is rebuilt. */
+const DEFAULT_MAX_POSTS = 1000;
 
 /** Startup-advice-relevant candidates. Order is roster display order. */
 const CANDIDATES = [
@@ -114,24 +118,24 @@ function fileSlug(url: string): string {
   return (path.split("/").pop() || path || "post").slice(0, 80);
 }
 
+/** The posts that get a file: long enough, not a whole book, and one for each file name. */
+function postFiles(posts: Post[]): Map<string, { post: Post; words: number }> {
+  const files = new Map<string, { post: Post; words: number }>();
+  for (const post of posts) {
+    const words = wordCount(post.paragraphs);
+    const file = `${post.published ?? "undated"}-${fileSlug(post.url)}.md`;
+    if (words >= MIN_POST_WORDS && words <= MAX_POST_WORDS && !files.has(file)) files.set(file, { post, words });
+  }
+  return files;
+}
+
 async function writeCorpus(slug: string, posts: Post[]): Promise<{ posts: number; words: number }> {
   const dir = join(OUT_ROOT, slug);
   await rm(dir, { recursive: true, force: true });
   await mkdir(dir, { recursive: true });
 
-  const seen = new Set<string>();
   const indexLines: string[] = [];
-  let totalWords = 0;
-  let written = 0;
-
-  for (const post of posts) {
-    const words = wordCount(post.paragraphs);
-    if (words < MIN_POST_WORDS || words > MAX_POST_WORDS) continue;
-    const base = `${post.published ?? "undated"}-${fileSlug(post.url)}`;
-    if (seen.has(base)) continue;
-    seen.add(base);
-
-    const file = `${base}.md`;
+  for (const [file, { post, words }] of postFiles(posts)) {
     await writeFile(
       join(dir, file),
       [
@@ -145,9 +149,8 @@ async function writeCorpus(slug: string, posts: Post[]): Promise<{ posts: number
       ].join("\n"),
     );
     indexLines.push(`- ${post.published ?? "undated"} — [${post.title}](${post.url}) — \`${file}\` — ${words}w`);
-    totalWords += words;
-    written++;
   }
+  const { posts: written, words: totalWords } = substantiveStats(posts);
 
   indexLines.sort().reverse();
   const meta = FOUNDER_SOURCE_BY_SLUG.get(slug);
@@ -195,7 +198,7 @@ export async function migrateGarry(): Promise<FounderReport> {
   }
   return {
     slug: "garry-tan",
-    status: posts >= MIN_POSTS && words >= MIN_WORDS ? "pass" : "thin",
+    status: passes({ posts, words }) ? "pass" : "thin",
     posts,
     words,
   };
@@ -281,21 +284,9 @@ function extractContentParagraphs(decodedHtml: string): string[] {
   return paragraphs.length >= 2 ? paragraphs : fallbackParagraphs(decodedHtml);
 }
 
-function substantiveStats(posts: Post[]): { posts: number; words: number } {
-  let count = 0;
-  let words = 0;
-  for (const p of posts) {
-    const w = wordCount(p.paragraphs);
-    if (w >= MIN_POST_WORDS && w <= MAX_POST_WORDS) {
-      count++;
-      words += w;
-    }
-  }
-  return { posts: count, words };
-}
-
-function passes(stats: { posts: number; words: number }): boolean {
-  return stats.posts >= MIN_POSTS && stats.words >= MIN_WORDS;
+function substantiveStats(posts: Post[]): { posts: number; words: number; urls: string[] } {
+  const files = [...postFiles(posts).values()];
+  return { posts: files.length, words: files.reduce((sum, f) => sum + f.words, 0), urls: files.map((f) => f.post.url) };
 }
 
 /** Walk the WordPress REST API — the cleanest source when a site is WP. */
@@ -397,27 +388,41 @@ async function rssContentPosts(home: string): Promise<Post[] | null> {
   return null;
 }
 
-export async function buildFounder(slug: string, maxPosts: number, force: boolean): Promise<FounderReport> {
-  if (slug === "garry-tan") return migrateGarry();
+const readIndex = (slug: string) => readFile(join(OUT_ROOT, slug, "INDEX.md"), "utf8").catch(() => null);
 
-  if (!force) {
-    try {
-      await stat(join(OUT_ROOT, slug, "INDEX.md"));
-      const body = await readFile(join(OUT_ROOT, slug, "INDEX.md"), "utf8");
-      const { posts, words } = corpusIndexStats(body) ?? { posts: 0, words: 0 };
-      return { slug, status: "skipped_existing", posts, words };
-    } catch {
-      // Not built yet — proceed.
-    }
+/** The numbers in the committed index, or null when there is none. */
+async function indexStats(slug: string) {
+  const index = await readIndex(slug);
+  return index === null ? null : corpusIndexStats(index) ?? { posts: 0, words: 0 };
+}
+
+/** A build that failed leaves the index as it was, so its numbers still count and the founder stays on the roster. */
+async function failed(slug: string, note: string, status: FounderReport["status"] = "error"): Promise<FounderReport> {
+  return { slug, status, ...((await indexStats(slug)) ?? { posts: 0, words: 0 }), note };
+}
+
+/** Whether the full posts are here. A clean clone has only the index, with links. */
+async function hasLocalPosts(slug: string): Promise<boolean> {
+  const files = await readdir(join(OUT_ROOT, slug)).catch(() => [] as string[]);
+  return files.some((f) => f.endsWith(".md") && f !== "INDEX.md");
+}
+
+export async function buildFounder(slug: string, maxPosts: number, force: boolean): Promise<FounderReport> {
+  if (slug === "garry-tan") {
+    const report = await migrateGarry();
+    return (await hasLocalPosts(slug)) ? report : { ...report, note: "index only; bun run garry:corpus makes the local copies" };
   }
 
+  const indexed = await indexStats(slug);
+  if (!force && indexed && (await hasLocalPosts(slug))) return { slug, status: "skipped_existing", ...indexed };
+
   const scraper = scraperFor(slug);
-  if (!scraper) return { slug, status: "error", posts: 0, words: 0, note: "no scraper" };
+  if (!scraper) return failed(slug, "no scraper");
 
   const source = FOUNDER_SOURCE_BY_SLUG.get(slug);
   const home = scraper.homeUrl ?? source?.sourceUrl;
   if (home && !(await checkRobotsTxt(home))) {
-    return { slug, status: "robots_disallowed", posts: 0, words: 0 };
+    return failed(slug, "robots.txt says no, or the site can't be reached", "robots_disallowed");
   }
 
   // Strategy chain: feed/API strategies first (cheap, full content), the
@@ -469,11 +474,13 @@ export async function buildFounder(slug: string, maxPosts: number, force: boolea
   }
 
   if (best.length === 0) {
-    return { slug, status: "error", posts: 0, words: 0, note: "no strategy produced posts" };
+    return failed(slug, "no strategy produced posts");
   }
+  const problem = force ? null : replaceProblem(slug, indexed, substantiveStats(best));
+  if (problem) return failed(slug, `${problem}; kept the index (--force replaces it)`);
   const { posts: written, words } = await writeCorpus(slug, best);
-  const status = written >= MIN_POSTS && words >= MIN_WORDS ? "pass" : "thin";
-  return { slug, status, posts: written, words, note: bestNote };
+  const status = passes({ posts: written, words }) ? "pass" : "thin";
+  return { slug, status, posts: written, words, note: [bestNote, fewerPosts(indexed, written)].filter(Boolean).join("; ") };
 }
 
 async function writeRosterAndReport(reports: FounderReport[]) {
@@ -484,7 +491,7 @@ async function writeRosterAndReport(reports: FounderReport[]) {
   await writeFile(join(OUT_ROOT, "report.json"), JSON.stringify(orderedReports, null, 2));
 
   // Judge by stats, not stored status — thresholds may have changed since a report was written.
-  const passing = orderedReports.filter((r) => r.posts >= MIN_POSTS && r.words >= MIN_WORDS);
+  const passing = orderedReports.filter(passes);
   const byCategory = new Map<string, FounderReport[]>();
   for (const r of passing) {
     const cat = CATEGORY[r.slug] ?? DEFAULT_CATEGORY;
@@ -526,7 +533,7 @@ async function main() {
 
   const onlySlugs = collectOnlySlugs(args);
   const slugs = onlySlugs.length ? onlySlugs : [...CANDIDATES];
-  const maxPosts = maxPostsArg > -1 ? Number(args[maxPostsArg + 1]) : 100;
+  const maxPosts = maxPostsArg > -1 ? Number(args[maxPostsArg + 1]) : DEFAULT_MAX_POSTS;
   const concurrency = concurrencyArg > -1 ? Number(args[concurrencyArg + 1]) : 6;
 
   await mkdir(OUT_ROOT, { recursive: true });
@@ -538,9 +545,7 @@ async function main() {
       const slug = queue.shift();
       if (!slug) break;
       const started = Date.now();
-      const report = await buildFounder(slug, maxPosts, force).catch(
-        (e): FounderReport => ({ slug, status: "error", posts: 0, words: 0, note: (e as Error).message }),
-      );
+      const report = await buildFounder(slug, maxPosts, force).catch((e) => failed(slug, (e as Error).message));
       reports.push(report);
       console.log(
         `[${reports.length}/${slugs.length}] ${slug}: ${report.status} — ${report.posts} posts, ${report.words} words (${Math.round((Date.now() - started) / 1000)}s)${report.note ? ` — ${report.note}` : ""}`,
@@ -566,7 +571,7 @@ async function main() {
       // No committed roster baseline.
     }
   }
-  const merged = mergeFounderReports({ roster, prior, fresh: reports });
+  const merged = await withIndexStats(mergeFounderReports({ roster, prior, fresh: reports }), readIndex);
   const passing = await writeRosterAndReport(merged);
   console.log(`\nDone. ${passing} founders passing. Roster: ${join(OUT_ROOT, "ROSTER.md")}`);
 }
