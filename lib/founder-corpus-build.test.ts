@@ -6,6 +6,8 @@ import {
   collectOnlySlugs,
   corpusIndexStats,
   mergeFounderReports,
+  replaceProblem,
+  REQUIRED_URLS,
   reportsFromRoster,
   withIndexStats,
   type FounderReport,
@@ -59,6 +61,20 @@ describe("founder corpus partial rebuilds", () => {
     const readIndex = async (slug: string) => (slug === "naval" ? "# Naval\n\n201 posts, 292088 words. Format" : null);
 
     expect(await withIndexStats(rounded, readIndex)).toEqual([{ ...rounded[0], words: 292_088 }, rounded[1]]);
+  });
+
+  test("keeps the committed index when posts, words or an essay the skills need are missing", () => {
+    const collison = { posts: 12, words: 16_353 };
+    // His five longest posts alone hold 80% of the words.
+    expect(replaceProblem("patrick-collison", collison, { posts: 5, words: 13_190, urls: [] })).toContain("5 of 12 posts");
+    expect(replaceProblem("patrick-collison", collison, { posts: 12, words: 4_000, urls: [] })).toContain("4000 of 16353 words");
+    expect(replaceProblem("patrick-collison", collison, { posts: 11, words: 15_000, urls: [] })).toBeNull();
+    expect(replaceProblem("patrick-collison", null, { posts: 1, words: 500, urls: [] })).toBeNull();
+
+    const graham = { posts: 229, words: 500_000 };
+    const [doThingsThatDontScale, ...others] = REQUIRED_URLS["paul-graham"];
+    expect(replaceProblem("paul-graham", graham, { ...graham, urls: others })).toContain(doThingsThatDontScale);
+    expect(replaceProblem("paul-graham", graham, { ...graham, urls: REQUIRED_URLS["paul-graham"] })).toBeNull();
   });
 
   test("uses committed index metadata when local post files are absent", () => {

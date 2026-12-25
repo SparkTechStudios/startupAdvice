@@ -9,6 +9,7 @@
 import { readdir, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { FOUNDER_SOURCE_BY_SLUG } from "../data/founder-sources";
+import { REQUIRED_URLS } from "../lib/founder-corpus-build";
 
 const ROOT = join(import.meta.dirname, "..");
 const CORPUS_ROOT = join(ROOT, ".claude", "founders-corpus");
@@ -241,8 +242,8 @@ async function main(): Promise<void> {
   }
 
   const paulIndex = await readFile(join(CORPUS_ROOT, "paul-graham", "INDEX.md"), "utf8");
-  for (const classic of ["ds.html", "ramenprofitable.html", "startupideas.html", "growth.html", "wealth.html"]) {
-    check(paulIndex.includes(`https://paulgraham.com/${classic}`), `paul-graham: classic essay ${classic} is missing`);
+  for (const url of REQUIRED_URLS["paul-graham"]) {
+    check(paulIndex.includes(url), `paul-graham: classic essay ${url} is missing`);
   }
 
   if (warnings.length) {

@@ -41,6 +41,28 @@ export function corpusIndexStats(source: string): { posts: number; words: number
   return match ? { posts: Number(match[1]), words: Number(match[2]) } : null;
 }
 
+/** Essays the skills count on. `founders:validate` fails without them. */
+export const REQUIRED_URLS: Record<string, string[]> = {
+  "paul-graham": ["ds", "ramenprofitable", "startupideas", "growth", "wealth"].map((name) => `https://paulgraham.com/${name}.html`),
+};
+
+/**
+ * Why the posts that were found may not replace the committed index, or null when they may.
+ * A site that is half down answers with fewer posts, or without an essay the skills count on.
+ */
+export function replaceProblem(
+  slug: string,
+  indexed: { posts: number; words: number } | null,
+  found: { posts: number; words: number; urls: string[] },
+): string | null {
+  const missing = (REQUIRED_URLS[slug] ?? []).filter((url) => !found.urls.includes(url));
+  if (missing.length) return `did not find ${missing.join(", ")}`;
+  if (indexed && (found.posts < indexed.posts * 0.8 || found.words < indexed.words * 0.8)) {
+    return `found ${found.posts} of ${indexed.posts} posts, ${found.words} of ${indexed.words} words`;
+  }
+  return null;
+}
+
 export function reportsFromRoster(members: RosterMember[]): FounderReport[] {
   return members.map((member) => ({
     slug: member.slug,

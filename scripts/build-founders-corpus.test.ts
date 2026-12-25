@@ -1,6 +1,6 @@
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterAll, describe, expect, test } from "vitest";
+import { afterAll, describe, expect, test, vi } from "vitest";
 import { buildFounder, migrateGarry } from "./build-founders-corpus";
 
 const CORPUS_ROOT = join(import.meta.dirname, "..", ".claude", "founders-corpus");
@@ -43,6 +43,13 @@ describe("founder corpus builder integration", () => {
     await founder(INDEX_ONLY_SLUG, { "INDEX.md": INDEX });
 
     await expect(buildFounder(INDEX_ONLY_SLUG, 100, false)).resolves.toMatchObject({ status: "error", note: "no scraper" });
+  });
+
+  test("keeps a founder's numbers when their site can't be reached, so the roster keeps them too", async () => {
+    vi.stubGlobal("fetch", async () => { throw new Error("offline"); });
+    const report = await buildFounder("patrick-collison", 100, false);
+    vi.unstubAllGlobals();
+    expect(report).toMatchObject({ posts: 12, words: 16_353 });
   });
 
   test("says how to get Garry Tan's posts when only his index is here", async () => {
